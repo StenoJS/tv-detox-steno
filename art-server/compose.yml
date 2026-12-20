@@ -6,7 +6,10 @@ services:
     container_name: tv-art-fetch
     restart: unless-stopped
     working_dir: /app
-    command: sh -c "pip install --quiet --no-cache-dir pillow && python -u fetch_art.py"
+    # The script comes from the repo at start, so a Portainer stack needs no files next to it.
+    command: >-
+      sh -c "wget -qO /app/fetch_art.py https://raw.githubusercontent.com/StenoJS/tv-detox-steno/steno/ha-kids-art/art-server/fetch_art.py
+      && pip install --quiet --no-cache-dir pillow && python -u /app/fetch_art.py"
     environment:
       ART_DIR: /art
       ART_SOURCES: "art,space,earth"
@@ -14,7 +17,6 @@ services:
       ART_PER_RUN: "40"
       ART_EVERY_HOURS: "24"
     volumes:
-      - ./fetch_art.py:/app/fetch_art.py:ro
       - tv-art:/art
     networks: [hassio]
 
@@ -24,7 +26,7 @@ services:
     restart: unless-stopped
     # Only the home network needs this; no public NPM host.
     ports:
-      - "8099:80"
+      - "8097:80"
     volumes:
       - tv-art:/usr/share/nginx/html:ro
     networks: [hassio]
