@@ -34,7 +34,7 @@ import java.util.concurrent.Executors;
 // "Schilderij": a screensaver that shows paintings from a server on the home network.
 // The server (see art-server/) keeps the 4K files; the TV only ever holds the picture on screen.
 // Settings come from the home screen's config, set at install time:
-//   --es art_url http://<server>:8097   --es art_minutes 3   --es art_set all|art|space|earth
+//   --es art_url http://<server>:18097   --es art_minutes 3   --es art_set all|art|space|earth
 // OLED care: every picture slowly drifts and zooms, and changes every few minutes.
 public class ArtDream extends DreamService {
 

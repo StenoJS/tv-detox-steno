@@ -26,7 +26,7 @@ services:
     restart: unless-stopped
     # Only the home network needs this; no public NPM host.
     ports:
-      - "8097:80"
+      - "18097:80"
     volumes:
       - tv-art:/usr/share/nginx/html:ro
     networks: [hassio]
