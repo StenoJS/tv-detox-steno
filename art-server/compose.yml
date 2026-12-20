@@ -1,0 +1,36 @@
+# Schilderij-server for the TV screensaver. Deploy as a Portainer stack (git repository, this path).
+# The pictures live in the tv-art volume on the Docker host, never on the TV.
+services:
+  tv-art-fetch:
+    image: python:3.12-alpine
+    container_name: tv-art-fetch
+    restart: unless-stopped
+    working_dir: /app
+    command: sh -c "pip install --quiet --no-cache-dir pillow && python -u fetch_art.py"
+    environment:
+      ART_DIR: /art
+      ART_MAX: "250"
+      ART_PER_RUN: "40"
+      ART_EVERY_HOURS: "24"
+    volumes:
+      - ./fetch_art.py:/app/fetch_art.py:ro
+      - tv-art:/art
+    networks: [hassio]
+
+  tv-art:
+    image: nginx:alpine
+    container_name: tv-art
+    restart: unless-stopped
+    # Only the home network needs this; no public NPM host.
+    ports:
+      - "8099:80"
+    volumes:
+      - tv-art:/usr/share/nginx/html:ro
+    networks: [hassio]
+
+volumes:
+  tv-art:
+
+networks:
+  hassio:
+    external: true

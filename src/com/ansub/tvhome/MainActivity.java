@@ -172,6 +172,23 @@ public class MainActivity extends Activity {
     // key-up to the tile still focused here, so a key-up only opens the app it went down on (#30).
     private String okDownKey;
 
+    // Home Assistant tiles, kid mode and the bedtime screen (all optional, set at install time):
+    //   --es ha_url http://192.168.x.y:8123 --es ha_token <long-lived token>
+    //   --es ha_tiles "script.eten_klaar,light.woonkamer,sensor.buiten_temperatuur"
+    //   --es kid_entity input_boolean.kindermodus_woonkamer --es kid_apps "org.smarttube.stable,nl.nos.app"
+    //   --es lock_entity input_boolean.tv_woonkamer_bedtijd
+    // Empty or "none" removes a setting. Kid mode shows only kid_apps and hides every way to settings;
+    // the bedtime screen covers everything. Both follow their entity, polled while Home is in front,
+    // and keep their last known value when Home Assistant cannot be reached.
+    private static final String HA = "ha:";
+    private static final String[] HA_KEYS = {"ha_url", "ha_token", "ha_tiles", "kid_entity", "kid_apps", "lock_entity", "art_url", "art_minutes"};
+    private static final int HA_POLL_MS = 15000;
+    private final Map<String, HomeAssistant.State> haStates = new java.util.HashMap<>();
+    private final Map<String, TextView> haValues = new java.util.HashMap<>();
+    private boolean kidMode, locked, resumed;
+    private FrameLayout lockScreen;
+    private final Runnable haPoll = this::pollHa;
+
     // Apps installed, removed or updated. This often lands once Home is already back in front (an app
     // uninstalled from the menu is gone only after Android's prompt has closed), so catch up then.
     private final BroadcastReceiver packagesChanged = new BroadcastReceiver() {
@@ -238,6 +255,31 @@ public class MainActivity extends Activity {
 
         setContentView(scroller);
 
+        kidMode = prefs().getBoolean("kid_last", false) && !pref("kid_entity").isEmpty();
+        locked = prefs().getBoolean("lock_last", false) && !pref("lock_entity").isEmpty();
+        lockScreen = new FrameLayout(this);
+        lockScreen.setBackgroundColor(0xF0080812);
+        LinearLayout lockText = new LinearLayout(this);
+        lockText.setOrientation(LinearLayout.VERTICAL);
+        lockText.setGravity(Gravity.CENTER);
+        TextView moon = text(px(140), Color.WHITE, regular);
+        moon.setText("\uD83C\uDF19");
+        moon.setGravity(Gravity.CENTER);
+        TextView lockTitle = text(px(64), Color.WHITE, semibold);
+        lockTitle.setText("Bedtijd");
+        lockTitle.setGravity(Gravity.CENTER);
+        TextView lockSub = text(px(30), 0xA8FFFFFF, regular);
+        lockSub.setText("De TV is voor vandaag klaar. Slaap lekker!");
+        lockSub.setGravity(Gravity.CENTER);
+        lockText.addView(moon);
+        lockText.addView(lockTitle);
+        lockText.addView(lockSub);
+        lockScreen.addView(lockText, new FrameLayout.LayoutParams(-1, -1));
+        lockScreen.setFocusable(true);
+        lockScreen.setVisibility(View.GONE);
+        addContentView(lockScreen, new ViewGroup.LayoutParams(-1, -1));
+        applyLock();
+
         IntentFilter f = new IntentFilter();
         f.addAction(Intent.ACTION_PACKAGE_ADDED);
         f.addAction(Intent.ACTION_PACKAGE_REMOVED);
@@ -282,7 +324,9 @@ public class MainActivity extends Activity {
         String quick = intent == null ? null : intent.getStringExtra("quick");
         String clock = intent == null ? null : intent.getStringExtra("clock");
         String fake = intent == null ? null : intent.getStringExtra("fakeinputs");
-        if (apps == null && quick == null && clock == null && fake == null) return false;
+        boolean ha = false;
+        if (intent != null) for (String k : HA_KEYS) ha |= intent.getStringExtra(k) != null;
+        if (apps == null && quick == null && clock == null && fake == null && !ha) return false;
         SharedPreferences prefs = getSharedPreferences(PREFS, 0);
         String stamp = intent.getStringExtra("stamp");
         if (stamp != null && stamp.equals(prefs.getString("stamp", null))) return false;
@@ -317,6 +361,15 @@ public class MainActivity extends Activity {
                 e.putString(PREF_HIDDEN_INPUTS, android.text.TextUtils.join("\n", new TreeSet<>(hidden)));
             } else e.remove(PREF_FAKE_INPUTS);
         }
+        for (String k : HA_KEYS) {
+            String v = intent.getStringExtra(k);
+            if (v == null) continue;
+            v = v.trim();
+            if (v.isEmpty() || v.equalsIgnoreCase("none")) e.remove(k);
+            else e.putString(k, v);
+            if (k.equals("kid_entity") && (v.isEmpty() || v.equalsIgnoreCase("none"))) e.remove("kid_last");
+            if (k.equals("lock_entity") && (v.isEmpty() || v.equalsIgnoreCase("none"))) e.remove("lock_last");
+        }
         e.apply();
         dirty = true;
         return true;
@@ -325,6 +378,11 @@ public class MainActivity extends Activity {
     private List<String> appList(PackageManager pm) {
         List<String> out = new ArrayList<>();
         String saved = getSharedPreferences(PREFS, 0).getString("apps", null);
+        if (kidMode) {
+            for (String p : list(pref("kid_apps")))
+                if (!out.contains(p) && launchIntent(pm, p) != null) out.add(p);
+            return out;
+        }
         String[] wanted = saved != null ? saved.split("[,\\s]+") : Apps.LIST;
         for (String p : wanted) if (!p.isEmpty() && !out.contains(p) && launchIntent(pm, p) != null) out.add(p);
         if (saved == null) {
@@ -352,6 +410,9 @@ public class MainActivity extends Activity {
             buildTiles();
         }
         refreshNetwork();
+        resumed = true;
+        root.removeCallbacks(haPoll);
+        root.post(haPoll);
         View f = getCurrentFocus();
         if (f == null && !tiles.isEmpty()) tiles.get(0).requestFocus();
         HomeButton.onHomeResumed(this); // back on this home screen: Home comes here again
@@ -365,6 +426,8 @@ public class MainActivity extends Activity {
     @Override
     protected void onPause() {
         super.onPause();
+        resumed = false;
+        root.removeCallbacks(haPoll);
         // Left normally (an app or Settings opened), so it didn't crash.
         getWindow().getDecorView().removeCallbacks(homeOk);
         HomeButton.onHomeOk(this);
@@ -400,6 +463,7 @@ public class MainActivity extends Activity {
     // key repeat, or when Back is let go if the remote sends none.
     @Override
     public boolean onKeyLongPress(int code, KeyEvent ev) {
+        if (code == KeyEvent.KEYCODE_BACK && (kidMode || locked)) return true;
         if (code == KeyEvent.KEYCODE_BACK && HomeButton.openGoogleTv(this)) {
             backHeld = true;
             return true;
@@ -415,7 +479,7 @@ public class MainActivity extends Activity {
             if (held) return true;
             if (ev.isTracking() && !ev.isCanceled()
                     && ev.getEventTime() - ev.getDownTime() >= ViewConfiguration.getLongPressTimeout()
-                    && HomeButton.openGoogleTv(this)) return true;
+                    && !kidMode && !locked && HomeButton.openGoogleTv(this)) return true;
         }
         return super.onKeyUp(code, ev);
     }
@@ -506,6 +570,7 @@ public class MainActivity extends Activity {
             ((ViewGroup) wrap.getParent()).removeView(wrap);
         }
         tiles.clear();
+        haValues.clear();
         rowApps.clear();
         movingKey = null;
         moveHint.setVisibility(View.GONE);
@@ -526,7 +591,10 @@ public class MainActivity extends Activity {
         gridTop = Math.max(px(GRID_MIN_TOP), px(ROW1_TOP) - (rows - 1) * px(ROW_STEP));
         int bottomTop = gridTop + rows * px(ROW_STEP);
         ((FrameLayout.LayoutParams) moveHint.getLayoutParams()).topMargin = gridTop - px(64);
-        root.setMinimumHeight(bottomTop + h + px(MARGIN));
+        List<String> haTiles = kidMode ? new ArrayList<>() : haTileIds();
+        int haTop = bottomTop + px(ROW_STEP);
+        int haRows = (haTiles.size() + PER_ROW - 1) / PER_ROW;
+        root.setMinimumHeight((haRows > 0 ? haTop + (haRows - 1) * px(ROW_STEP) : bottomTop) + h + px(MARGIN));
 
         for (String pkg : apps) {
             Intent li = launchIntent(pm, pkg);
@@ -548,20 +616,30 @@ public class MainActivity extends Activity {
 
         // Bottom row: Play Store, HDMI inputs, Settings and Add app, six at most.
         int col = 0;
-        boolean store = !apps.contains(PLAY_STORE) && launchIntent(pm, PLAY_STORE) != null;
+        boolean store = !kidMode && !apps.contains(PLAY_STORE) && launchIntent(pm, PLAY_STORE) != null;
         List<TvInputInfo> inputs = hdmiInputs();
-        int room = PER_ROW - 2 - (store ? 1 : 0);
+        int room = PER_ROW - (kidMode ? 0 : 2) - (store ? 1 : 0);
         if (inputs.size() > room) inputs = inputs.subList(0, room);
         if (store)
             addTile(root, PLAY_STORE, "Play Store", null, LineIcon.PLAY, null, m + col++ * (w + g), bottomTop, w, h);
         for (TvInputInfo in : inputs)
             addTile(root, in.getId(), inputLabel(in), null, LineIcon.HDMI, null, m + col++ * (w + g), bottomTop, w, h);
-        addTile(root, SETTINGS, Strings.t("Settings"), null, LineIcon.SETTINGS, null, m + col++ * (w + g), bottomTop, w, h);
-        addTile(root, ADD, Strings.t("Add app"), null, LineIcon.PLUS, null, m + col * (w + g), bottomTop, w, h);
+        if (!kidMode) {
+            addTile(root, SETTINGS, Strings.t("Settings"), null, LineIcon.SETTINGS, null, m + col++ * (w + g), bottomTop, w, h);
+            addTile(root, ADD, Strings.t("Add app"), null, LineIcon.PLUS, null, m + col * (w + g), bottomTop, w, h);
+        }
+
+        // Home Assistant row(s) under the bottom row; the page scrolls down to them.
+        for (int i = 0; i < haTiles.size(); i++) {
+            String id = haTiles.get(i);
+            HomeAssistant.State st = haStates.get(id);
+            addTile(root, HA + id, st != null ? st.name : id, null, null, null,
+                    m + (i % PER_ROW) * (w + g), haTop + (i / PER_ROW) * px(ROW_STEP), w, h);
+        }
 
         // Plain icons at the top right, level with the date: any settings shortcuts picked, then the
         // network icon. Added last, so the first app keeps first focus; Up from the apps reaches them.
-        List<Integer> quick = quickList();
+        List<Integer> quick = kidMode ? new ArrayList<>() : quickList();
         int ib = px(ICON_BUTTON), ig = px(ICON_GAP);
         // The last icon's right edge lines up with the apps' (its focus circle sticks out past them).
         int qx = getResources().getDisplayMetrics().widthPixels - m + (ib - px(ICON_SIZE)) / 2
@@ -570,17 +648,22 @@ public class MainActivity extends Activity {
             addIcon(QUICK + QUICK_NAMES[q], Strings.t(QUICK_LABELS[q]), new LineIcon(QUICK_ICONS[q]), qx);
             qx += ib + ig;
         }
-        netIcon = addIcon(NETWORK, Strings.t("Network"), null, qx);
-        netState = -1;
-        refreshNetwork();
+        if (!kidMode) {
+            netIcon = addIcon(NETWORK, Strings.t("Network"), null, qx);
+            netState = -1;
+            refreshNetwork();
+        } else netIcon = null;
 
         root.setDescendantFocusability(ViewGroup.FOCUS_AFTER_DESCENDANTS);
         // An app that was uninstalled hands focus to the one now in its place, as Remove does.
         if (wantAt >= 0 && !rowApps.contains(want))
-            want = rowApps.isEmpty() ? ADD : rowApps.get(Math.min(wantAt, rowApps.size() - 1));
+            want = rowApps.isEmpty() ? (kidMode ? null : ADD) : rowApps.get(Math.min(wantAt, rowApps.size() - 1));
         View restore = null;
         for (View t : tiles) if (t.getTag().equals(want)) restore = t;
         if (restore != null) restore.requestFocus();
+        else if (!tiles.isEmpty() && (getCurrentFocus() == null || !getCurrentFocus().isAttachedToWindow()))
+            tiles.get(0).requestFocus();
+        applyLock();
     }
 
     private void addTile(ViewGroup parent, final String key, String label, Drawable banner, int[] lineIcon, Drawable appIcon,
@@ -593,6 +676,28 @@ public class MainActivity extends Activity {
             ImageView iv = new ImageView(this);
             iv.setImageDrawable(fit(banner, w, h));
             card.addView(iv, new FrameLayout.LayoutParams(-1, -1));
+        } else if (key.startsWith(HA)) {
+            bg.setColor(0x13FFFFFF);
+            bg.setStroke(Math.max(1, px(2)), 0x17FFFFFF);
+            LinearLayout inner = new LinearLayout(this);
+            inner.setOrientation(LinearLayout.VERTICAL);
+            inner.setGravity(Gravity.CENTER);
+            TextView value = text(px(44), Color.WHITE, semibold);
+            value.setText(HomeAssistant.pretty(haStates.get(key.substring(HA.length()))));
+            value.setSingleLine(true);
+            value.setGravity(Gravity.CENTER);
+            TextView name = text(px(24), 0xC0FFFFFF, regular);
+            name.setText(label);
+            name.setSingleLine(true);
+            name.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            name.setGravity(Gravity.CENTER);
+            name.setPadding(px(16), 0, px(16), 0);
+            inner.addView(value, new LinearLayout.LayoutParams(-2, -2));
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-2, -2);
+            lp.topMargin = px(8);
+            inner.addView(name, lp);
+            card.addView(inner, new FrameLayout.LayoutParams(-1, -1));
+            haValues.put(key.substring(HA.length()), value);
         } else {
             // Quiet "glass" tile: icon above label.
             bg.setColor(0x13FFFFFF);
@@ -646,12 +751,13 @@ public class MainActivity extends Activity {
                 }
             }
         });
-        final boolean editable = rowApps.contains(key);
+        final boolean editable = !kidMode && rowApps.contains(key);
         card.setOnClickListener(v -> open(key));
         if (editable) card.setOnLongClickListener(v -> { showEditMenu(key); return true; });
         // What a long OK (or Menu) on this tile opens: the app row's menu, an input's menu, or, on
         // the + tile, the inputs taken off the home screen.
         final Runnable menu = editable ? () -> showEditMenu(key)
+                : kidMode ? null
                 : isInput(key) ? () -> showInputMenu(key)
                 : ADD.equals(key) && !hiddenInputs().isEmpty() ? this::showHiddenInputs : null;
         card.setOnKeyListener((v, code, ev) -> {
@@ -770,6 +876,11 @@ public class MainActivity extends Activity {
     }
 
     private void open(String key) {
+        if (locked) return;
+        if (key.startsWith(HA)) {
+            HomeAssistant.press(pref("ha_url"), pref("ha_token"), key.substring(HA.length()), this::pollHaOnce);
+            return;
+        }
         Intent i;
         if (ADD.equals(key)) {
             showAddMenu(-1);
@@ -1523,6 +1634,64 @@ public class MainActivity extends Activity {
             return new BitmapDrawable(getResources(), b);
         } catch (Throwable t) {
             return d;
+        }
+    }
+
+    private String pref(String k) {
+        return prefs().getString(k, "");
+    }
+
+    private static List<String> list(String csv) {
+        List<String> out = new ArrayList<>();
+        for (String p : csv.split("[,\\s]+")) if (!p.isEmpty() && !out.contains(p)) out.add(p);
+        return out;
+    }
+
+    private List<String> haTileIds() {
+        return pref("ha_url").isEmpty() || pref("ha_token").isEmpty() ? new ArrayList<>() : list(pref("ha_tiles"));
+    }
+
+    private void pollHa() {
+        root.removeCallbacks(haPoll);
+        pollHaOnce();
+        if (resumed) root.postDelayed(haPoll, HA_POLL_MS);
+    }
+
+    // Asks Home Assistant for the tiles, kid mode and bedtime; rebuilds only when a mode changed.
+    private void pollHaOnce() {
+        final String url = pref("ha_url"), token = pref("ha_token");
+        if (url.isEmpty() || token.isEmpty()) return;
+        final String kidId = pref("kid_entity"), lockId = pref("lock_entity");
+        List<String> ids = new ArrayList<>(list(pref("ha_tiles")));
+        if (!kidId.isEmpty() && !ids.contains(kidId)) ids.add(kidId);
+        if (!lockId.isEmpty() && !ids.contains(lockId)) ids.add(lockId);
+        if (ids.isEmpty()) return;
+        HomeAssistant.fetch(url, token, ids, (states, reachable) -> {
+            if (isFinishing() || !reachable) return; // keep the last known modes
+            haStates.putAll(states);
+            boolean kid = kidMode, lock = locked;
+            if (!kidId.isEmpty() && states.containsKey(kidId)) kid = "on".equals(states.get(kidId).state);
+            if (!lockId.isEmpty() && states.containsKey(lockId)) lock = "on".equals(states.get(lockId).state);
+            prefs().edit().putBoolean("kid_last", kid).putBoolean("lock_last", lock).apply();
+            boolean rebuild = kid != kidMode;
+            kidMode = kid;
+            locked = lock;
+            if (rebuild && movingKey == null) buildTiles();
+            else {
+                for (Map.Entry<String, TextView> e : haValues.entrySet())
+                    e.getValue().setText(HomeAssistant.pretty(haStates.get(e.getKey())));
+                applyLock();
+            }
+        });
+    }
+
+    private void applyLock() {
+        if (lockScreen == null) return;
+        lockScreen.setVisibility(locked ? View.VISIBLE : View.GONE);
+        root.setDescendantFocusability(locked ? ViewGroup.FOCUS_BLOCK_DESCENDANTS : ViewGroup.FOCUS_AFTER_DESCENDANTS);
+        if (locked) lockScreen.requestFocus();
+        else if (getCurrentFocus() == lockScreen || getCurrentFocus() == null) {
+            if (!tiles.isEmpty()) tiles.get(0).requestFocus();
         }
     }
 
