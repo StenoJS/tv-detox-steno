@@ -5,7 +5,8 @@ Runs in a container next to nginx (see compose.yml). The TV never stores the fil
 (ArtDream) fetches index.json and one picture at a time from nginx.
 
 Sources (no API keys needed), mixed by ART_SOURCES:
-  art    The Metropolitan Museum of Art Open Access, European Paintings (CC0)
+  art    Art Institute of Chicago, public-domain paintings (CC0), up to 3000 px wide
+         (The Met's search API answers 410 Gone since late 2026.)
   space  NASA Image and Video Library: Hubble, Webb, nebulae, galaxies (public domain)
   earth  NASA Image and Video Library: Earth from the ISS and from orbit (public domain)
 Every picture becomes a 3840x2160 JPEG. Pictures close to 16:9 fill the screen; others are shown whole
@@ -29,13 +30,14 @@ PER_RUN = int(os.environ.get("ART_PER_RUN", "40"))
 QUERIES = [q.strip() for q in os.environ.get("ART_QUERIES", "landscape,portrait,still life,sea,flowers,city").split(",") if q.strip()]
 SOURCES = [x.strip() for x in os.environ.get("ART_SOURCES", "art,space,earth").split(",") if x.strip()]
 NASA_QUERIES = {
-    "space": ["hubble galaxy", "webb nebula", "james webb space telescope", "hubble nebula", "star cluster", "carina nebula"],
-    "earth": ["earth from space station", "earth observation", "aurora from space", "earth limb", "blue marble"],
+    "space": ["galaxy", "nebula", "spiral galaxy", "star forming region", "supernova remnant", "star cluster",
+              "planetary nebula", "saturn", "jupiter"],
+    "earth": ["earth observation", "aurora", "earth limb", "night lights earth", "sunrise earth"],
 }
 NASA = "https://images-api.nasa.gov"
 W, H = 3840, 2160
-MET = "https://collectionapi.metmuseum.org/public/collection/v1"
-UA = {"User-Agent": "schilderij-tv-art/1.0"}
+AIC = "https://api.artic.edu/api/v1"
+UA = {"User-Agent": "schilderij-tv-art/1.0", "AIC-User-Agent": "schilderij-tv-art (home use)"}
 
 
 def get(url, timeout=60):
@@ -44,19 +46,38 @@ def get(url, timeout=60):
         return r.read()
 
 
-def met_candidates():
-    ids = set()
+def aic_candidates():
+    out, seen = [], set()
     for q in QUERIES:
-        # departmentId 11 = European Paintings; 21 = Modern and Contemporary Art is mostly not public domain.
-        url = f"{MET}/search?hasImages=true&departmentId=11&q={urllib.parse.quote(q)}"
+        url = (f"{AIC}/artworks/search?q={urllib.parse.quote(q)}&query[term][is_public_domain]=true"
+               "&fields=id,title,artist_title,date_display,image_id,classification_title,thumbnail&limit=100")
         try:
-            ids.update(json.loads(get(url)).get("objectIDs") or [])
+            for a in json.loads(get(url)).get("data", []):
+                t = a.get("thumbnail") or {}
+                if a["id"] in seen or not a.get("image_id") or a.get("classification_title") != "painting":
+                    continue
+                if max(t.get("width") or 0, t.get("height") or 0) < 2000:
+                    continue
+                seen.add(a["id"])
+                out.append(a)
         except Exception as e:
-            print("search failed", q, e, file=sys.stderr)
-        time.sleep(0.5)
-    ids = list(ids)
-    random.shuffle(ids)
-    return ids
+            print("aic search failed", q, e, file=sys.stderr)
+        time.sleep(1)
+    random.shuffle(out)
+    return out
+
+
+# Only real pictures: JPL Photojournal (PIA...) science images for space, crew Earth photos for earth.
+def nasa_ok(kind, nid, title):
+    t = title.lower()
+    if any(w in t for w in ("briefing", "launch", "town hall", "conference", "meeting", "rocket", "test",
+                            "engineer", "technician", "clean room", "history", "model", "mockup")):
+        return False
+    if kind == "space":
+        return nid.startswith("PIA")
+    if kind == "earth":
+        return nid.lower().startswith("iss") and ("earth" in t or "aurora" in t)
+    return False
 
 
 def frame(img):
@@ -136,24 +157,20 @@ def add(items, have, key, kind, img, title, artist, year, source):
 
 def fetch_art(items, have, budget):
     added = 0
-    for oid in met_candidates():
+    for a in aic_candidates():
         if added >= budget:
             break
-        key = f"met-{oid}"
+        key = f"aic-{a['id']}"
         if key in have:
             continue
         try:
-            o = json.loads(get(f"{MET}/objects/{oid}"))
-            if not o.get("isPublicDomain") or not o.get("primaryImage"):
-                continue
-            if "Paintings" not in (o.get("classification") or ""):
-                continue
-            img = Image.open(BytesIO(get(o["primaryImage"], timeout=120)))
-            if add(items, have, key, "art", img, o.get("title", ""), o.get("artistDisplayName", ""),
-                   o.get("objectDate", ""), "The Met (CC0)"):
+            img = Image.open(BytesIO(get(f"https://www.artic.edu/iiif/2/{a['image_id']}/full/!3000,3000/0/default.jpg",
+                                         timeout=120)))
+            if add(items, have, key, "art", img, a.get("title", ""), a.get("artist_title") or "",
+                   a.get("date_display") or "", "Art Institute of Chicago (CC0)"):
                 added += 1
         except Exception as e:
-            print("skip", oid, e, file=sys.stderr, flush=True)
+            print("skip", key, e, file=sys.stderr, flush=True)
         time.sleep(1)  # be polite to the museum
     return added
 
@@ -164,7 +181,7 @@ def fetch_nasa(items, have, budget, kind):
         if added >= budget:
             break
         key = f"nasa-{nid}"
-        if not nid or not manifest or key in have:
+        if not nid or not manifest or key in have or not nasa_ok(kind, nid, title):
             continue
         try:
             src = nasa_original(manifest)
@@ -186,6 +203,19 @@ def run():
     items = load_index()
     for i in items:
         i.setdefault("kind", "art")
+    # Drop pictures an older, looser filter let in.
+    keep = []
+    for i in items:
+        if i["id"].startswith("nasa-") and not nasa_ok(i["kind"], i["id"][5:], i.get("title", "")):
+            try:
+                os.remove(os.path.join(OUT, i["file"]))
+            except OSError:
+                pass
+            print("removed", i["id"], i.get("title", "")[:60], flush=True)
+        else:
+            keep.append(i)
+    items[:] = keep
+    save_index(items)
     have = {i["id"] for i in items}
     room = max(0, MAX_IMAGES - len(items))
     budget = min(PER_RUN, room) // max(1, len(SOURCES))
@@ -195,7 +225,7 @@ def run():
             added += fetch_art(items, have, budget)
         elif kind in NASA_QUERIES:
             added += fetch_nasa(items, have, budget, kind)
-    for kind in {i["kind"] for i in items}:
+    for kind in set(SOURCES) | {i["kind"] for i in items}:
         sub = [i for i in items if i["kind"] == kind]
         tmp = os.path.join(OUT, f"index-{kind}.json.tmp")
         with open(tmp, "w") as f:
