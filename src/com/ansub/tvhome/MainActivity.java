@@ -181,7 +181,7 @@ public class MainActivity extends Activity {
     // the bedtime screen covers everything. Both follow their entity, polled while Home is in front,
     // and keep their last known value when Home Assistant cannot be reached.
     private static final String HA = "ha:";
-    private static final String[] HA_KEYS = {"ha_url", "ha_token", "ha_tiles", "kid_entity", "kid_apps", "lock_entity", "art_url", "art_minutes"};
+    private static final String[] HA_KEYS = {"ha_url", "ha_token", "ha_tiles", "kid_entity", "kid_apps", "lock_entity", "art_url", "art_minutes", "art_set"};
     private static final int HA_POLL_MS = 15000;
     private final Map<String, HomeAssistant.State> haStates = new java.util.HashMap<>();
     private final Map<String, TextView> haValues = new java.util.HashMap<>();
