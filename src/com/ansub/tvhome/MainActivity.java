@@ -324,7 +324,8 @@ public class MainActivity extends Activity {
         String quick = intent == null ? null : intent.getStringExtra("quick");
         String clock = intent == null ? null : intent.getStringExtra("clock");
         String fake = intent == null ? null : intent.getStringExtra("fakeinputs");
-        boolean ha = false;
+        String showInputs = intent == null ? null : intent.getStringExtra("show_inputs");
+        boolean ha = showInputs != null;
         if (intent != null) for (String k : HA_KEYS) ha |= intent.getStringExtra(k) != null;
         if (apps == null && quick == null && clock == null && fake == null && !ha) return false;
         SharedPreferences prefs = getSharedPreferences(PREFS, 0);
@@ -360,6 +361,19 @@ public class MainActivity extends Activity {
                     if (it.next().startsWith(FAKE_INPUT_PKG + "/")) it.remove();
                 e.putString(PREF_HIDDEN_INPUTS, android.text.TextUtils.join("\n", new TreeSet<>(hidden)));
             } else e.remove(PREF_FAKE_INPUTS);
+        }
+        // --es show_inputs "Switch,PlayStation": only these HDMI tiles stay (matched on the tile's name
+        // or the input id); every other HDMI input is taken off the home screen, in normal and kid mode
+        // alike. "all" or "none" puts every input back.
+        if (showInputs != null) {
+            Set<String> keep = new HashSet<>();
+            for (String n : showInputs.split(",")) if (!n.trim().isEmpty()) keep.add(n.trim().toLowerCase(java.util.Locale.ROOT));
+            Set<String> hidden = new HashSet<>();
+            if (!keep.contains("all") && !keep.contains("none"))
+                for (TvInputInfo in : allInputs())
+                    if (!keep.contains(inputLabel(in).toLowerCase(java.util.Locale.ROOT)) && !keep.contains(in.getId().toLowerCase(java.util.Locale.ROOT)))
+                        hidden.add(in.getId());
+            e.putString(PREF_HIDDEN_INPUTS, android.text.TextUtils.join("\n", new TreeSet<>(hidden)));
         }
         for (String k : HA_KEYS) {
             String v = intent.getStringExtra(k);
@@ -623,7 +637,7 @@ public class MainActivity extends Activity {
         if (store)
             addTile(root, PLAY_STORE, "Play Store", null, LineIcon.PLAY, null, m + col++ * (w + g), bottomTop, w, h);
         for (TvInputInfo in : inputs)
-            addTile(root, in.getId(), inputLabel(in), null, LineIcon.HDMI, null, m + col++ * (w + g), bottomTop, w, h);
+            addTile(root, in.getId(), inputLabel(in), null, LineIcon.forInput(inputLabel(in)), null, m + col++ * (w + g), bottomTop, w, h);
         if (!kidMode) {
             addTile(root, SETTINGS, Strings.t("Settings"), null, LineIcon.SETTINGS, null, m + col++ * (w + g), bottomTop, w, h);
             addTile(root, ADD, Strings.t("Add app"), null, LineIcon.PLUS, null, m + col * (w + g), bottomTop, w, h);

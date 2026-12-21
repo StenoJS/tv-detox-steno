@@ -31,6 +31,24 @@ final class LineIcon extends Drawable {
     static final int[] PICTURE ={0, 30, 50, 1, 210, 50, 1, 210, 165, 1, 30, 165, 2, 0, 120, 165, 1, 120, 200,
             0, 80, 200, 1, 160, 200};
 
+    // A handheld console: screen in the middle, a controller on each side with a stick and buttons.
+    static final int[] SWITCH = {0, 70, 50, 1, 45, 50, 4, 45, 75, 25, 270, -90, 1, 20, 165, 4, 45, 165, 25, 180, -90,
+            1, 70, 190, 1, 70, 50, 0, 170, 50, 1, 195, 50, 4, 195, 75, 25, 270, 90, 1, 220, 165, 4, 195, 165, 25, 0, 90,
+            1, 170, 190, 1, 170, 50, 0, 85, 70, 1, 155, 70, 1, 155, 170, 1, 85, 170, 2, 3, 45, 95, 10, 3, 195, 145, 10};
+    // A game controller, for PlayStation and Xbox.
+    static final int[] GAMEPAD = {0, 70, 70, 1, 170, 70, 4, 170, 120, 50, 270, 150, 1, 165, 185, 1, 140, 160,
+            1, 100, 160, 1, 75, 185, 1, 45, 163, 4, 70, 120, 50, 120, 150, 0, 60, 120, 1, 90, 120, 0, 75, 105, 1, 75, 135,
+            3, 165, 110, 8, 3, 180, 135, 8};
+
+    // The icon for an HDMI tile, from the name it was given.
+    static int[] forInput(String label) {
+        String l = label == null ? "" : label.toLowerCase(java.util.Locale.ROOT);
+        if (l.contains("switch") || l.contains("nintendo")) return SWITCH;
+        if (l.contains("playstation") || l.contains("xbox") || l.contains("ps5") || l.contains("ps4")) return GAMEPAD;
+        if (l.contains("soundbar") || l.contains("audio")) return SOUND;
+        return HDMI;
+    }
+
     private final int[] ops;
     private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Path path = new Path();
