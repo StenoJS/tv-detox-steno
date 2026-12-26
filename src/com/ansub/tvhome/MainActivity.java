@@ -97,9 +97,10 @@ public class MainActivity extends Activity {
 
     // Settings shortcuts: name, label, icon. Tile keys are QUICK + name.
     private static final String QUICK = "quick:";
-    private static final String[] QUICK_NAMES = {"bluetooth", "sound", "picture"};
-    private static final String[] QUICK_LABELS = {"Bluetooth", "Sound", "Picture"};
-    private static final int[][] QUICK_ICONS = {LineIcon.BLUETOOTH, LineIcon.SOUND, LineIcon.PICTURE};
+    // "art" starts the screensaver (ArtDream when it is the TV's screensaver) right away.
+    private static final String[] QUICK_NAMES = {"bluetooth", "sound", "picture", "art"};
+    private static final String[] QUICK_LABELS = {"Bluetooth", "Sound", "Picture", "Schilderij"};
+    private static final int[][] QUICK_ICONS = {LineIcon.BLUETOOTH, LineIcon.SOUND, LineIcon.PICTURE, LineIcon.ART};
     private static final String NETWORK = "network";
     private static final int OFFLINE = 0, ETHERNET = 4; // network states; 1 to 3 are Wi-Fi bars
 
@@ -1045,6 +1046,9 @@ public class MainActivity extends Activity {
                 break;
             case "sound": all.add(new Intent(Settings.ACTION_SOUND_SETTINGS)); break;
             case "picture": all.add(new Intent(Settings.ACTION_DISPLAY_SETTINGS)); break;
+            // Android's "start screensaver now" screen, the same one Settings > Screensaver > Start uses.
+            case "art": all.add(new Intent(Intent.ACTION_MAIN)
+                    .setClassName("com.android.systemui", "com.android.systemui.Somnambulator")); break;
         }
         PackageManager pm = getPackageManager();
         List<Intent> out = new ArrayList<>();

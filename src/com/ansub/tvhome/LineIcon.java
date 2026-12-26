@@ -30,6 +30,9 @@ final class LineIcon extends Drawable {
             1, 80, 165, 1, 40, 165, 2, 0, 85, 60, 1, 85, 100, 0, 120, 60, 1, 120, 100, 0, 155, 60, 1, 155, 100};
     static final int[] PICTURE ={0, 30, 50, 1, 210, 50, 1, 210, 165, 1, 30, 165, 2, 0, 120, 165, 1, 120, 200,
             0, 80, 200, 1, 160, 200};
+    // A framed landscape: hills and a sun, for the screensaver ("Schilderij").
+    static final int[] ART = {0, 30, 50, 1, 210, 50, 1, 210, 190, 1, 30, 190, 2,
+            0, 30, 170, 1, 95, 105, 1, 140, 150, 1, 165, 125, 1, 210, 170, 3, 160, 88, 15};
 
     // A handheld console: screen in the middle, a controller on each side with a stick and buttons.
     static final int[] SWITCH = {0, 70, 50, 1, 45, 50, 4, 45, 75, 25, 270, -90, 1, 20, 165, 4, 45, 165, 25, 180, -90,
