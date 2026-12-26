@@ -11,9 +11,13 @@ Sources (no API keys needed), mixed by ART_SOURCES:
   earth  NASA Image and Video Library: Earth from the ISS and from orbit (public domain)
   pokemon  Official Pokemon artwork via the PokeAPI sprites repository (for home use only), on a
            backdrop in the Pokemon's own colour; capped separately by ART_POKEMON_MAX
+  friends  Scenes from a TV series via TMDB (backdrops and episode stills, home use only). Needs
+           TMDB_API_KEY (a v3 key or a v4 read token); without it the theme is skipped. More series:
+           ART_TMDB_SHOWS="friends:1668,office:2316" (theme name : TMDB series id). Capped per theme by
+           ART_TMDB_MAX / ART_TMDB_PER_RUN.
 Every picture becomes a 3840x2160 JPEG. Pictures close to 16:9 fill the screen; others are shown whole
 on a blurred, darkened copy of themselves, so nothing important is cropped and there are no black bars.
-Besides index.json (everything except pokemon) the server writes index-<kind>.json per source, for one
+Besides index.json (everything except pokemon and the TMDB series) the server writes index-<kind>.json per source, for one
 theme only. Pokemon show only where a TV picks that theme. items.json is the full list the server keeps.
 """
 import json
@@ -41,6 +45,17 @@ NASA = "https://images-api.nasa.gov"
 POKEMON_MAX = int(os.environ.get("ART_POKEMON_MAX", "400"))
 POKEMON_PER_RUN = int(os.environ.get("ART_POKEMON_PER_RUN", "60"))
 POKEAPI = "https://pokeapi.co/api/v2"
+TMDB = "https://api.themoviedb.org/3"
+TMDB_KEY = os.environ.get("TMDB_API_KEY", "").strip()
+TMDB_SHOWS = {}
+for _pair in os.environ.get("ART_TMDB_SHOWS", "friends:1668").split(","):
+    if ":" in _pair:
+        _name, _id = _pair.split(":", 1)
+        TMDB_SHOWS[_name.strip()] = int(_id)
+TMDB_MAX = int(os.environ.get("ART_TMDB_MAX", "400"))
+TMDB_PER_RUN = int(os.environ.get("ART_TMDB_PER_RUN", "60"))
+# Themes that only show where a TV picks them, never in "all" (index.json).
+PERSONAL = {"pokemon"} | set(TMDB_SHOWS)
 POKE_ART = "https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites/pokemon/other/official-artwork/{}.png"
 W, H = 3840, 2160
 AIC = "https://api.artic.edu/api/v1"
@@ -156,7 +171,7 @@ def write_json(name, data):
 
 def save_index(items):
     write_json("items.json", items)
-    write_json("index.json", [i for i in items if i.get("kind") != "pokemon"])
+    write_json("index.json", [i for i in items if i.get("kind") not in PERSONAL])
 
 
 def nasa_candidates(kind):
@@ -277,6 +292,85 @@ def fetch_pokemon(items, have):
     return added
 
 
+def tmdb(path):
+    """GET a TMDB API path with the key: a v4 read token goes in a header, a v3 key in the URL."""
+    url = TMDB + path
+    if len(TMDB_KEY) > 40:
+        req = urllib.request.Request(url, headers={**UA, "Authorization": "Bearer " + TMDB_KEY})
+        with urllib.request.urlopen(req, timeout=60) as r:
+            return json.loads(r.read())
+    return json.loads(get(url + ("&" if "?" in url else "?") + "api_key=" + TMDB_KEY))
+
+
+def tmdb_candidates(show_id):
+    """(key, title, file path) for the series' backdrops and every episode still, without text on them."""
+    out = []
+    for b in tmdb(f"/tv/{show_id}/images?include_image_language=null").get("backdrops", []):
+        out.append((b["file_path"], "", b["file_path"]))
+    show = tmdb(f"/tv/{show_id}")
+    for season in show.get("seasons", []):
+        n = season.get("season_number", 0)
+        if n <= 0:
+            continue
+        try:
+            eps = tmdb(f"/tv/{show_id}/season/{n}").get("episodes", [])
+        except Exception as e:
+            print("tmdb season failed", n, e, file=sys.stderr, flush=True)
+            continue
+        for ep in eps:
+            label = f"S{n:02d}E{ep.get('episode_number', 0):02d} · {ep.get('name', '')}"
+            try:
+                stills = tmdb(f"/tv/{show_id}/season/{n}/episode/{ep['episode_number']}/images").get("stills", [])
+            except Exception:
+                stills = [{"file_path": ep["still_path"]}] if ep.get("still_path") else []
+            for st in stills:
+                out.append((st["file_path"], label, st["file_path"]))
+            time.sleep(0.25)
+    return out
+
+
+def fetch_tmdb(items, have, kind):
+    if not TMDB_KEY:
+        print(f"{kind}: no TMDB_API_KEY set, skipped", flush=True)
+        return 0
+    count = sum(1 for i in items if i["kind"] == kind)
+    budget = min(TMDB_PER_RUN, max(0, TMDB_MAX - count))
+    if budget <= 0:
+        return 0
+    try:
+        show = tmdb(f"/tv/{TMDB_SHOWS[kind]}")
+        cands = tmdb_candidates(TMDB_SHOWS[kind])
+    except Exception as e:
+        print("tmdb failed", kind, e, file=sys.stderr, flush=True)
+        return 0
+    series = show.get("name", kind)
+    random.shuffle(cands)
+    added = 0
+    for path, label, fp in cands:
+        if added >= budget:
+            break
+        key = f"{kind}-{os.path.splitext(os.path.basename(path))[0]}"
+        if key in have:
+            continue
+        try:
+            img = Image.open(BytesIO(get("https://image.tmdb.org/t/p/original" + fp, timeout=120)))
+            # Episode stills are often 1920x1080: fine for a 1080p or 4K TV after upscaling in frame().
+            if max(img.width, img.height) < 1280:
+                continue
+            frame(img).save(os.path.join(OUT, f"{key}.jpg"), "JPEG", quality=90, optimize=True, progressive=True)
+            items.append({"id": key, "kind": kind, "file": f"{key}.jpg", "title": label or series,
+                          "artist": series if label else "", "year": "", "source": "TMDB (thuisgebruik)"})
+            have.add(key)
+            save_index(items)
+            added += 1
+            print("added", key, (label or series)[:60], flush=True)
+        except Exception as e:
+            print("skip", key, e, file=sys.stderr, flush=True)
+        time.sleep(0.3)
+    write_json(f"index-{kind}.json", [i for i in items if i["kind"] == kind])
+    return added
+
+
 def run():
     os.makedirs(OUT, exist_ok=True)
     items = load_index()
@@ -298,14 +392,16 @@ def run():
     items[:] = keep
     save_index(items)
     have = {i["id"] for i in items}
-    room = max(0, MAX_IMAGES - sum(1 for i in items if i["kind"] != "pokemon"))
-    budget = min(PER_RUN, room) // max(1, len([k for k in SOURCES if k != "pokemon"]))
+    room = max(0, MAX_IMAGES - sum(1 for i in items if i["kind"] not in PERSONAL))
+    budget = min(PER_RUN, room) // max(1, len([k for k in SOURCES if k not in PERSONAL]))
     added = 0
     for kind in SOURCES:
         if kind == "art":
             added += fetch_art(items, have, budget)
         elif kind == "pokemon":
             added += fetch_pokemon(items, have)
+        elif kind in TMDB_SHOWS:
+            added += fetch_tmdb(items, have, kind)
         elif kind in NASA_QUERIES:
             added += fetch_nasa(items, have, budget, kind)
     for kind in set(SOURCES) | {i["kind"] for i in items}:
