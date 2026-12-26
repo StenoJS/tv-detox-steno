@@ -285,7 +285,9 @@ def run():
     # Drop pictures an older, looser filter let in.
     keep = []
     for i in items:
-        if i["id"].startswith("nasa-") and not nasa_ok(i["kind"], i["id"][5:], i.get("title", "")):
+        if not os.path.exists(os.path.join(OUT, i["file"])):
+            print("missing, dropped", i["id"], flush=True)
+        elif i["id"].startswith("nasa-") and not nasa_ok(i["kind"], i["id"][5:], i.get("title", "")):
             try:
                 os.remove(os.path.join(OUT, i["file"]))
             except OSError:
