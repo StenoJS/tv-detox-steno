@@ -12,9 +12,11 @@ services:
       && pip install --quiet --no-cache-dir pillow && python -u /app/fetch_art.py"
     environment:
       ART_DIR: /art
-      ART_SOURCES: "art,space,earth,pokemon"
+      ART_SOURCES: "art,pokemon"
       ART_MAX: "300"
       ART_PER_RUN: "40"
+      ART_POKEMON_MAX: "400"
+      ART_POKEMON_PER_RUN: "60"
       ART_EVERY_HOURS: "24"
     volumes:
       - tv-art:/art
