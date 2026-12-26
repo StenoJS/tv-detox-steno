@@ -1049,9 +1049,8 @@ public class MainActivity extends Activity {
                 break;
             case "sound": all.add(new Intent(Settings.ACTION_SOUND_SETTINGS)); break;
             case "picture": all.add(new Intent(Settings.ACTION_DISPLAY_SETTINGS)); break;
-            // Android's "start screensaver now" screen, the same one Settings > Screensaver > Start uses.
-            case "art": all.add(new Intent(Intent.ACTION_MAIN)
-                    .setClassName("com.android.systemui", "com.android.systemui.Somnambulator")); break;
+            // Apps may not start the TV's screensaver (SystemUI refuses), so the slideshow opens as a screen.
+            case "art": all.add(new Intent(this, ArtActivity.class)); break;
         }
         PackageManager pm = getPackageManager();
         List<Intent> out = new ArrayList<>();

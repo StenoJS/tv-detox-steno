@@ -30,8 +30,6 @@
         <package android:name="com.google.android.tv.inputplayer" />
         <!-- Google TV's own home screen, which HomeButton opens when Back is held. -->
         <package android:name="com.google.android.apps.tv.launcherx" />
-        <!-- Android's "start screensaver now" screen, for the Schilderij shortcut. -->
-        <package android:name="com.android.systemui" />
     </queries>
     <!-- Lets "Uninstall" in the app menu open Android's uninstall prompt. -->
     <uses-permission android:name="android.permission.REQUEST_DELETE_PACKAGES" />
@@ -64,6 +62,9 @@
             </intent-filter>
             <meta-data android:name="android.accessibilityservice" android:resource="@xml/home_button" />
         </service>
+        <!-- The Schilderij button on the home screen: the same slideshow, opened on demand. -->
+        <activity android:name=".ArtActivity" android:exported="false" android:excludeFromRecents="true"
+            android:screenOrientation="landscape" android:configChanges="keyboard|keyboardHidden|navigation|screenSize|orientation" />
         <!-- "Schilderij": paintings from the home network as the TV's screensaver. -->
         <service android:name=".ArtDream" android:label="Schilderij" android:exported="true"
             android:permission="android.permission.BIND_DREAM_SERVICE">
