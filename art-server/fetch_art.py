@@ -9,6 +9,8 @@ Sources (no API keys needed), mixed by ART_SOURCES:
          (The Met's search API answers 410 Gone since late 2026.)
   space  NASA Image and Video Library: Hubble, Webb, nebulae, galaxies (public domain)
   earth  NASA Image and Video Library: Earth from the ISS and from orbit (public domain)
+  pokemon  Official Pokemon artwork via the PokeAPI sprites repository (for home use only), on a
+           backdrop in the Pokemon's own colour; capped separately by ART_POKEMON_MAX
 Every picture becomes a 3840x2160 JPEG. Pictures close to 16:9 fill the screen; others are shown whole
 on a blurred, darkened copy of themselves, so nothing important is cropped and there are no black bars.
 Besides index.json (everything) the server writes index-<kind>.json per source, for one theme only.
@@ -35,6 +37,10 @@ NASA_QUERIES = {
     "earth": ["earth observation", "aurora", "earth limb", "night lights earth", "sunrise earth"],
 }
 NASA = "https://images-api.nasa.gov"
+POKEMON_MAX = int(os.environ.get("ART_POKEMON_MAX", "400"))
+POKEMON_PER_RUN = int(os.environ.get("ART_POKEMON_PER_RUN", "60"))
+POKEAPI = "https://pokeapi.co/api/v2"
+POKE_ART = "https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites/pokemon/other/official-artwork/{}.png"
 W, H = 3840, 2160
 AIC = "https://api.artic.edu/api/v1"
 UA = {"User-Agent": "schilderij-tv-art/1.0", "AIC-User-Agent": "schilderij-tv-art (home use)"}
@@ -98,6 +104,35 @@ def frame(img):
     s = min(W * 0.94 / img.width, H * 0.92 / img.height)
     fg = img.resize((int(img.width * s), int(img.height * s)), Image.LANCZOS)
     bg.paste(fg, ((W - fg.width) // 2, (H - fg.height) // 2))
+    return bg
+
+
+def frame_pokemon(img):
+    """The artwork has a transparent background: put it on a dark radial glow in its own main colour."""
+    img = img.convert("RGBA")
+    box = img.getbbox()
+    if box:
+        img = img.crop(box)
+    small = img.resize((64, 64))
+    px = [p for p in small.getdata() if p[3] > 200 and 40 < sum(p[:3]) < 700]
+    r, g, b = (sum(p[i] for p in px) // len(px) for i in range(3)) if px else (90, 90, 140)
+    # Glow: a small gradient image, scaled up smoothly.
+    gw, gh = 160, 90
+    glow = Image.new("RGB", (gw, gh))
+    for y in range(gh):
+        for x in range(gw):
+            d = min(1.0, (((x - gw / 2) / (gw / 2)) ** 2 + ((y - gh / 2) / (gh / 2)) ** 2) ** 0.5)
+            f = 0.55 * (1 - d) ** 1.6 + 0.06
+            glow.putpixel((x, y), (int(r * f), int(g * f), int(b * f)))
+    bg = glow.resize((W, H), Image.BICUBIC).filter(ImageFilter.GaussianBlur(30))
+    s = min(H * 0.72 / img.height, W * 0.6 / img.width)
+    fg = img.resize((int(img.width * s), int(img.height * s)), Image.LANCZOS)
+    # A soft shadow under the artwork.
+    shadow = Image.new("RGBA", fg.size, (0, 0, 0, 0))
+    shadow.putalpha(fg.getchannel("A").point(lambda a: int(a * 0.5)))
+    pos = ((W - fg.width) // 2, (H - fg.height) // 2 - 60)
+    bg.paste(shadow.filter(ImageFilter.GaussianBlur(40)), (pos[0] + 30, pos[1] + 40), shadow.filter(ImageFilter.GaussianBlur(40)))
+    bg.paste(fg, pos, fg)
     return bg
 
 
@@ -198,6 +233,41 @@ def fetch_nasa(items, have, budget, kind):
     return added
 
 
+def fetch_pokemon(items, have):
+    count = sum(1 for i in items if i["kind"] == "pokemon")
+    budget = min(POKEMON_PER_RUN, max(0, POKEMON_MAX - count))
+    if budget <= 0:
+        return 0
+    try:
+        species = json.loads(get(f"{POKEAPI}/pokemon-species?limit=2000"))["results"]
+    except Exception as e:
+        print("pokeapi list failed", e, file=sys.stderr, flush=True)
+        return 0
+    todo = []
+    for s in species:
+        num = int(s["url"].rstrip("/").split("/")[-1])
+        if f"pokemon-{num}" not in have:
+            todo.append((num, s["name"]))
+    random.shuffle(todo)
+    added = 0
+    for num, slug in todo[:budget]:
+        key = f"pokemon-{num}"
+        try:
+            img = Image.open(BytesIO(get(POKE_ART.format(num))))
+            name = " ".join(w.capitalize() for w in slug.split("-"))
+            frame_pokemon(img).save(os.path.join(OUT, f"{key}.jpg"), "JPEG", quality=90, optimize=True, progressive=True)
+            items.append({"id": key, "kind": "pokemon", "file": f"{key}.jpg", "title": name,
+                          "artist": f"#{num:04d}", "year": "", "source": "PokeAPI (thuisgebruik)"})
+            have.add(key)
+            save_index(items)
+            added += 1
+            print("added", key, name, flush=True)
+        except Exception as e:
+            print("skip", key, e, file=sys.stderr, flush=True)
+        time.sleep(0.3)
+    return added
+
+
 def run():
     os.makedirs(OUT, exist_ok=True)
     items = load_index()
@@ -217,12 +287,14 @@ def run():
     items[:] = keep
     save_index(items)
     have = {i["id"] for i in items}
-    room = max(0, MAX_IMAGES - len(items))
-    budget = min(PER_RUN, room) // max(1, len(SOURCES))
+    room = max(0, MAX_IMAGES - sum(1 for i in items if i["kind"] != "pokemon"))
+    budget = min(PER_RUN, room) // max(1, len([k for k in SOURCES if k != "pokemon"]))
     added = 0
     for kind in SOURCES:
         if kind == "art":
             added += fetch_art(items, have, budget)
+        elif kind == "pokemon":
+            added += fetch_pokemon(items, have)
         elif kind in NASA_QUERIES:
             added += fetch_nasa(items, have, budget, kind)
     for kind in set(SOURCES) | {i["kind"] for i in items}:

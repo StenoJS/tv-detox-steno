@@ -1,4 +1,4 @@
-# Schilderij-server for the TV screensaver: paintings, space and Earth. Deploy as a Portainer stack (git repository, this path).
+# Schilderij-server for the TV screensaver: paintings, space, Earth and Pokemon. Deploy as a Portainer stack (git repository, this path).
 # The pictures live in the tv-art volume on the Docker host, never on the TV.
 services:
   tv-art-fetch:
@@ -12,7 +12,7 @@ services:
       && pip install --quiet --no-cache-dir pillow && python -u /app/fetch_art.py"
     environment:
       ART_DIR: /art
-      ART_SOURCES: "art,space,earth"
+      ART_SOURCES: "art,space,earth,pokemon"
       ART_MAX: "300"
       ART_PER_RUN: "40"
       ART_EVERY_HOURS: "24"
