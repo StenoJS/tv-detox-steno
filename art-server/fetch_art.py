@@ -13,7 +13,8 @@ Sources (no API keys needed), mixed by ART_SOURCES:
            backdrop in the Pokemon's own colour; capped separately by ART_POKEMON_MAX
 Every picture becomes a 3840x2160 JPEG. Pictures close to 16:9 fill the screen; others are shown whole
 on a blurred, darkened copy of themselves, so nothing important is cropped and there are no black bars.
-Besides index.json (everything) the server writes index-<kind>.json per source, for one theme only.
+Besides index.json (everything except pokemon) the server writes index-<kind>.json per source, for one
+theme only. Pokemon show only where a TV picks that theme. items.json is the full list the server keeps.
 """
 import json
 import os
@@ -137,18 +138,25 @@ def frame_pokemon(img):
 
 
 def load_index():
-    try:
-        with open(os.path.join(OUT, "index.json")) as f:
-            return json.load(f)
-    except Exception:
-        return []
+    for name in ("items.json", "index.json"):
+        try:
+            with open(os.path.join(OUT, name)) as f:
+                return json.load(f)
+        except Exception:
+            pass
+    return []
+
+
+def write_json(name, data):
+    tmp = os.path.join(OUT, name + ".tmp")
+    with open(tmp, "w") as f:
+        json.dump(data, f, ensure_ascii=False, indent=1)
+    os.replace(tmp, os.path.join(OUT, name))
 
 
 def save_index(items):
-    tmp = os.path.join(OUT, "index.json.tmp")
-    with open(tmp, "w") as f:
-        json.dump(items, f, ensure_ascii=False, indent=1)
-    os.replace(tmp, os.path.join(OUT, "index.json"))
+    write_json("items.json", items)
+    write_json("index.json", [i for i in items if i.get("kind") != "pokemon"])
 
 
 def nasa_candidates(kind):
@@ -260,6 +268,7 @@ def fetch_pokemon(items, have):
                           "artist": f"#{num:04d}", "year": "", "source": "PokeAPI (thuisgebruik)"})
             have.add(key)
             save_index(items)
+            write_json("index-pokemon.json", [i for i in items if i["kind"] == "pokemon"])
             added += 1
             print("added", key, name, flush=True)
         except Exception as e:
@@ -298,11 +307,7 @@ def run():
         elif kind in NASA_QUERIES:
             added += fetch_nasa(items, have, budget, kind)
     for kind in set(SOURCES) | {i["kind"] for i in items}:
-        sub = [i for i in items if i["kind"] == kind]
-        tmp = os.path.join(OUT, f"index-{kind}.json.tmp")
-        with open(tmp, "w") as f:
-            json.dump(sub, f, ensure_ascii=False, indent=1)
-        os.replace(tmp, os.path.join(OUT, f"index-{kind}.json"))
+        write_json(f"index-{kind}.json", [i for i in items if i["kind"] == kind])
     print(f"done: {added} new, {len(items)} total", flush=True)
 
 
