@@ -654,11 +654,14 @@ public class MainActivity extends Activity {
 
         // Plain icons at the top right, level with the date: any settings shortcuts picked, then the
         // network icon. Added last, so the first app keeps first focus; Up from the apps reaches them.
-        List<Integer> quick = kidMode ? new ArrayList<>() : quickList();
+        // In kid mode only the Schilderij shortcut stays (if picked): no settings, no network icon.
+        List<Integer> quick = quickList();
+        if (kidMode) quick.retainAll(Collections.singletonList(Arrays.asList(QUICK_NAMES).indexOf("art")));
         int ib = px(ICON_BUTTON), ig = px(ICON_GAP);
+        int slots = quick.size() + (kidMode ? 0 : 1);
         // The last icon's right edge lines up with the apps' (its focus circle sticks out past them).
         int qx = getResources().getDisplayMetrics().widthPixels - m + (ib - px(ICON_SIZE)) / 2
-                - (quick.size() + 1) * ib - quick.size() * ig;
+                - slots * ib - Math.max(0, slots - 1) * ig;
         for (int q : quick) {
             addIcon(QUICK + QUICK_NAMES[q], Strings.t(QUICK_LABELS[q]), new LineIcon(QUICK_ICONS[q]), qx);
             qx += ib + ig;
