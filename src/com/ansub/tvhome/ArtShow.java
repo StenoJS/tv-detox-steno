@@ -1,7 +1,5 @@
 package com.ansub.tvhome;
 
-import android.animation.Animator;
-import android.animation.AnimatorListenerAdapter;
 import android.content.SharedPreferences;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
@@ -156,8 +154,11 @@ final class ArtShow {
         front.setTranslationX(0); front.setTranslationY(0);
         float dx = (rnd.nextFloat() - 0.5f) * front.getWidth() * (s - 1f);
         float dy = (rnd.nextFloat() - 0.5f) * front.getHeight() * (s - 1f);
-        front.animate().alpha(1f).setDuration(FADE_MS).setListener(new AnimatorListenerAdapter() {
-            @Override public void onAnimationEnd(Animator a) { old.setAlpha(0f); recycle(old); }
+        front.animate().alpha(1f).setDuration(FADE_MS).setStartDelay(0).withEndAction(() -> {
+            // Runs once, after the fade only. A listener would also fire when the drift below ends,
+            // by then "old" already shows the next picture and would be wiped: a black screen.
+            old.setAlpha(0f);
+            recycle(old);
         }).start();
         front.animate().translationX(dx).translationY(dy).scaleX(1.02f).scaleY(1.02f)
                 .setDuration(intervalMs + FADE_MS).setStartDelay(0);
@@ -168,7 +169,7 @@ final class ArtShow {
         caption.setText(t + (by.isEmpty() ? "" : "\n" + by) + (yr.isEmpty() ? "" : ", " + yr));
         caption.animate().cancel();
         caption.setAlpha(0f);
-        caption.animate().alpha(1f).setDuration(FADE_MS).withEndAction(() ->
+        caption.animate().alpha(1f).setStartDelay(0).setDuration(FADE_MS).withEndAction(() ->
                 caption.animate().alpha(0f).setStartDelay(10_000).setDuration(FADE_MS).start()).start();
     }
 
